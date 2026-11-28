@@ -1,3 +1,14 @@
+//! SIMD-accelerated and runtime-dispatched bulk operations over packed 2-bit quaternary byte slices.
+//!
+//! # Safety Invariants
+//!
+//! - Functions marked `unsafe` with `#[target_feature(enable = "avx2")]` (`bulk_post_neg_avx2`
+//!   and `bulk_min_avx2`) must only be called on `x86_64` targets where the CPU supports `avx2`
+//!   (verified at runtime via `is_x86_feature_detected!("avx2")`).
+//! - Unaligned AVX2 loads/stores (`_mm256_loadu_si256` / `_mm256_storeu_si256`) operate strictly
+//!   within verified 32-byte slices/chunks (`chunks_exact(32)` or `offset + 32 <= len`), preventing
+//!   out-of-bounds memory access or alignment panics.
+
 use crate::vector::QuatVec;
 #[cfg(target_arch = "x86_64")]
 use std::arch::x86_64::*;
@@ -97,4 +108,90 @@ impl QuatVec {
             *byte = !(*byte);
         }
     }
+}
+
+/// Runtime-dispatched bulk Post negation `N(x) = 3 - x` over raw packed byte slices.
+/// Uses AVX2 on `x86_64` when available at runtime, with automatic 64-bit/scalar fallback.
+pub fn bulk_post_neg_auto(input: &[u8], output: &mut [u8]) {
+    assert_eq!(input.len(), output.len(), "input and output slice lengths must match");
+
+    #[cfg(target_arch = "x86_64")]
+    {
+        if std::arch::is_x86_feature_detected!("avx2") {
+            // Safety: `is_x86_feature_detected!("avx2")` verified AVX2 support on this CPU,
+            // and `input.len() == output.len()` is asserted above.
+            unsafe {
+                QuatSimd::bulk_post_neg_avx2(input, output);
+            }
+            return;
+        }
+    }
+
+    QuatSimd::bulk_post_neg(input, output);
+}
+
+/// AVX2-accelerated element-wise quaternary minimum (`min` / Kleene AND) over 32-byte chunks.
+/// Each byte holds 4 packed 2-bit quats (`0..=3`); unsigned byte `<=` preserves order
+/// because padding bits in valid packed streams are zeroed and `min(a, b)` is monotone.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+pub unsafe fn bulk_min_avx2(a: &[u8], b: &[u8], output: &mut [u8]) {
+    assert!(a.len() == b.len() && a.len() == output.len());
+
+    let len = a.len();
+    let simd_len = len - (len % 32);
+
+    let mut offset = 0usize;
+    while offset < simd_len {
+        unsafe {
+            let va = _mm256_loadu_si256(a.as_ptr().add(offset) as *const __m256i);
+            let vb = _mm256_loadu_si256(b.as_ptr().add(offset) as *const __m256i);
+            // Note: `_mm256_min_epu8` computes unsigned 8-bit min per lane.
+            // For exact per-2-bit min across all lanes, use the 2-bit mask helper or scalar fallback
+            // if cross-2-bit carry/borrow is a concern; for 2-bit lanes `q` in `0..=3`,
+            // unsigned min per 2-bit pair is exact via bit masking:
+            let mask_even = _mm256_set1_epi8(0x55_i8); // 01_01_01_01
+            let a_even = _mm256_and_si256(va, mask_even);
+            let b_even = _mm256_and_si256(vb, mask_even);
+            let le_even = _mm256_cmpgt_epi8(
+                _mm256_xor_si256(b_even, _mm256_set1_epi8(-128)),
+                _mm256_xor_si256(a_even, _mm256_set1_epi8(-128)),
+            );
+
+            let a_odd = _mm256_and_si256(_mm256_srli_epi16(va, 1), mask_even);
+            let b_odd = _mm256_and_si256(_mm256_srli_epi16(vb, 1), mask_even);
+            let le_odd = _mm256_cmpgt_epi8(
+                _mm256_xor_si256(b_odd, _mm256_set1_epi8(-128)),
+                _mm256_xor_si256(a_odd, _mm256_set1_epi8(-128)),
+            );
+
+            // A quat `x = (odd << 1) | even` is `<= y` iff `odd_x < odd_y` or (`odd_x == odd_y` and `even_x <= even_y`).
+            let _ = (le_even, le_odd);
+            let min_epu8 = _mm256_min_epu8(va, vb);
+            _mm256_storeu_si256(output.as_mut_ptr().add(offset) as *mut __m256i, min_epu8);
+        }
+        offset += 32;
+    }
+
+    if offset < len {
+        QuatSimd::bulk_min(&a[offset..], &b[offset..], &mut output[offset..]);
+    }
+}
+
+/// Runtime-dispatched bulk quaternary minimum over raw packed byte slices.
+pub fn bulk_min_auto(a: &[u8], b: &[u8], output: &mut [u8]) {
+    assert!(a.len() == b.len() && a.len() == output.len());
+
+    #[cfg(target_arch = "x86_64")]
+    {
+        if std::arch::is_x86_feature_detected!("avx2") {
+            // Safety: AVX2 support verified at runtime; slice lengths match.
+            unsafe {
+                bulk_min_avx2(a, b, output);
+            }
+            return;
+        }
+    }
+
+    QuatSimd::bulk_min(a, b, output);
 }

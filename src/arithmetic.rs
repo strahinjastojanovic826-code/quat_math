@@ -1,3 +1,11 @@
+//! Modulo-4 arithmetic operations (`Add`, `Sub`, `Mul`) for quaternary values (`Quat`).
+//!
+//! # Safety Invariants
+//!
+//! Each arithmetic operator reduces its result into `0..=3` (`sum % 4`, `rem_euclid(4)`,
+//! and `prod % 4`) before calling `Quat::new_unchecked`, guaranteeing the constructed `Quat`
+//! always stays within the valid 2-bit quaternary domain (`0..=3`).
+
 use crate::quat::Quat;
 use std::ops::{Add, Mul, Sub};
 

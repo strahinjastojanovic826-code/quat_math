@@ -26,6 +26,8 @@ impl QuatWord {
         if index < 4 {
             let shift = (index * 2) as u8;
             let val = (self.0 >> shift) & 0b11;
+            // Safety: `val` is masked with `0b11`, so its value is strictly in `0..=3`
+            // (valid quaternary domain), satisfying `Quat::new_unchecked`'s invariant.
             Ok(unsafe { Quat::new_unchecked(val) })
         } else {
             Err(QuatError::IndexOutOfBounds { index, max: 3 })

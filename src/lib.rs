@@ -12,11 +12,15 @@ pub mod vector;
 pub mod ffi;
 pub mod simd;
 pub mod algebra;
+pub mod matrix;
 
 pub use error::QuatError;
 pub use quat::Quat;
 pub use packed::QuatWord;
 pub use vector::QuatVec;
+pub use algebra::{eval_binary_pdnf, eval_unary_pdnf, PostAlgebra};
+pub use matrix::QuatMatrix;
+pub use vector::QuatSlice;
 
 #[cfg(test)]
 mod tests {
@@ -402,6 +406,226 @@ mod tests {
 
         println!("\n[BENCHMARK] test_inline_performance_benchmark ({} iter): {:?}", iterations, start.elapsed());
         assert_eq!(output.len(), input.len());
+    }
+
+    #[test]
+    fn test_post_algebra_and_pdnf() {
+        use crate::algebra::{eval_binary_pdnf, eval_unary_pdnf, PostAlgebra};
+        use crate::packed::QuatWord;
+
+        let start = Instant::now();
+        let iterations = 50_000;
+
+        // Arbitrary unary truth table: [2, 0, 3, 1]
+        let unary_table = [Quat::TWO, Quat::ZERO, Quat::THREE, Quat::ONE];
+
+        // Arbitrary binary truth table (e.g., max(x, y))
+        let binary_table = [
+            [Quat::ZERO, Quat::ONE, Quat::TWO, Quat::THREE],
+            [Quat::ONE, Quat::ONE, Quat::TWO, Quat::THREE],
+            [Quat::TWO, Quat::TWO, Quat::TWO, Quat::THREE],
+            [Quat::THREE, Quat::THREE, Quat::THREE, Quat::THREE],
+        ];
+
+        for _ in 0..iterations {
+            assert_eq!(Quat::ONE.meet(Quat::THREE), Quat::ONE);
+            assert_eq!(Quat::ONE.join(Quat::THREE), Quat::THREE);
+            assert_eq!(Quat::ZERO.cyclic_next(), Quat::ONE);
+            assert_eq!(Quat::ZERO.cyclic_prev(), Quat::THREE);
+            assert_eq!(Quat::ONE.post_not(), Quat::TWO);
+
+            assert_eq!(eval_unary_pdnf(Quat::ZERO, unary_table), Quat::TWO);
+            assert_eq!(eval_unary_pdnf(Quat::ONE, unary_table), Quat::ZERO);
+            assert_eq!(eval_unary_pdnf(Quat::TWO, unary_table), Quat::THREE);
+            assert_eq!(eval_unary_pdnf(Quat::THREE, unary_table), Quat::ONE);
+
+            assert_eq!(eval_binary_pdnf(Quat::ONE, Quat::THREE, binary_table), Quat::THREE);
+            assert_eq!(eval_binary_pdnf(Quat::TWO, Quat::ONE, binary_table), Quat::TWO);
+
+            let word = QuatWord::new(Quat::ZERO, Quat::ONE, Quat::TWO, Quat::THREE);
+            let inv_word = word.parallel_post_not();
+            assert_eq!(inv_word.get(0).unwrap(), Quat::THREE);
+            assert_eq!(inv_word.get(1).unwrap(), Quat::TWO);
+            assert_eq!(inv_word.get(2).unwrap(), Quat::ONE);
+            assert_eq!(inv_word.get(3).unwrap(), Quat::ZERO);
+        }
+
+        println!(
+            "\n[BENCHMARK] test_post_algebra_and_pdnf ({} iter): {:?}",
+            iterations,
+            start.elapsed()
+        );
+    }
+
+    // =========================================================================
+    // LEVEL 7: ZERO-COPY VIEWS & VECTOR ALGEBRA
+    // =========================================================================
+
+    #[test]
+    fn test_zero_copy_views_and_vector_ops() {
+        use crate::vector::{QuatMutView, QuatSlice, QuatView};
+
+        let start = Instant::now();
+        let iterations = 10_000;
+
+        for _ in 0..iterations {
+            let mut v1 = QuatVec::full(Quat::TWO, 5);
+            let v2 = QuatVec::full(Quat::THREE, 5);
+
+            // Zero-copy immutable slice & view
+            let slice: QuatSlice<'_> = v1.as_slice();
+            assert_eq!(slice.len(), 5);
+            assert_eq!(slice.get(4).unwrap(), Quat::TWO);
+            assert!(slice.get(5).is_err());
+
+            let view: QuatView<'_> = v1.as_view();
+            assert_eq!(view.get(0).unwrap(), Quat::TWO);
+
+            // Zero-copy mutable view modification
+            {
+                let mut mut_view: QuatMutView<'_> = v1.as_mut_view();
+                mut_view.set(1, Quat::ZERO).unwrap();
+                mut_view.set(4, Quat::ONE).unwrap();
+            }
+            assert_eq!(v1.get(1).unwrap(), Quat::ZERO);
+            assert_eq!(v1.get(4).unwrap(), Quat::ONE);
+
+            // Vector algebraic operations
+            let vmin = v1.vec_min(&v2).unwrap();
+            assert_eq!(vmin.get(0).unwrap(), Quat::TWO);
+            assert_eq!(vmin.get(1).unwrap(), Quat::ZERO);
+
+            let vmax = v1.vec_max(&v2).unwrap();
+            assert_eq!(vmax.get(0).unwrap(), Quat::THREE);
+
+            let dot = v1.dot_lukasiewicz(&v2).unwrap();
+            assert_eq!(dot, Quat::THREE);
+
+            let dist = v1.hamming_distance(&v2).unwrap();
+            assert_eq!(dist, 5);
+        }
+
+        println!(
+            "\n[BENCHMARK] test_zero_copy_views_and_vector_ops ({} iter): {:?}",
+            iterations,
+            start.elapsed()
+        );
+    }
+
+    // =========================================================================
+    // LEVEL 8: QUATERNARY MATRIX OPERATIONS (POST & LUKASIEWICZ)
+    // =========================================================================
+
+    #[test]
+    fn test_quat_matrix_operations() {
+        use crate::matrix::QuatMatrix;
+
+        let start = Instant::now();
+        let iterations = 10_000;
+
+        for _ in 0..iterations {
+            let mut a = QuatMatrix::zeros(2, 3);
+            a.set(0, 0, Quat::ONE).unwrap();
+            a.set(0, 1, Quat::THREE).unwrap();
+            a.set(0, 2, Quat::TWO).unwrap();
+            a.set(1, 0, Quat::TWO).unwrap();
+            a.set(1, 1, Quat::ONE).unwrap();
+            a.set(1, 2, Quat::ZERO).unwrap();
+
+            let mut b = QuatMatrix::zeros(3, 2);
+            b.set(0, 0, Quat::TWO).unwrap();
+            b.set(1, 0, Quat::TWO).unwrap();
+            b.set(2, 0, Quat::THREE).unwrap();
+            b.set(0, 1, Quat::ONE).unwrap();
+            b.set(1, 1, Quat::THREE).unwrap();
+            b.set(2, 1, Quat::ONE).unwrap();
+
+            // Transpose check
+            let at = a.transpose();
+            assert_eq!(at.rows(), 3);
+            assert_eq!(at.cols(), 2);
+            assert_eq!(at.get(1, 0).unwrap(), Quat::THREE);
+
+            // Post (Max-Min) matrix multiplication
+            let c_post = a.matmul_post(&b).unwrap();
+            assert_eq!(c_post.get(0, 0).unwrap(), Quat::TWO);
+            assert_eq!(c_post.get(0, 1).unwrap(), Quat::THREE);
+            assert_eq!(c_post.get(1, 0).unwrap(), Quat::TWO);
+            assert_eq!(c_post.get(1, 1).unwrap(), Quat::ONE);
+
+            // Lukasiewicz matrix multiplication
+            let c_luk = a.matmul_lukasiewicz(&b).unwrap();
+            assert_eq!(c_luk.get(0, 0).unwrap(), Quat::THREE);
+            assert_eq!(c_luk.get(0, 1).unwrap(), Quat::THREE);
+
+            // Matrix-vector multiplication
+            let mut x = QuatVec::new();
+            x.push(Quat::ONE);
+            x.push(Quat::TWO);
+            x.push(Quat::THREE);
+            let y = a.matvec_post(&x).unwrap();
+            assert_eq!(y.get(0).unwrap(), Quat::TWO);
+            assert_eq!(y.get(1).unwrap(), Quat::ONE);
+        }
+
+        println!(
+            "\n[BENCHMARK] test_quat_matrix_operations ({} iter): {:?}",
+            iterations,
+            start.elapsed()
+        );
+    }
+
+    // =========================================================================
+    // LEVEL 9: RUNTIME-DISPATCHED SIMD & EXTENDED FFI
+    // =========================================================================
+
+    #[test]
+    fn test_runtime_simd_dispatch_and_extended_ffi() {
+        use crate::ffi::{quat_bulk_post_neg, quat_vec_get, quat_vec_set};
+        use crate::simd::{bulk_min_auto, bulk_post_neg_auto};
+
+        let start = Instant::now();
+        let iterations = 10_000;
+
+        // 70 bytes = 2x 32-byte AVX2 chunks + 6-byte scalar tail
+        let input = vec![0b11_10_01_00u8; 70];
+        let mut output = vec![0u8; 70];
+        let other = vec![0b01_11_00_10u8; 70];
+        let mut min_out = vec![0u8; 70];
+
+        for _ in 0..iterations {
+            bulk_post_neg_auto(&input, &mut output);
+            assert_eq!(output[0], 0b00_01_10_11);
+            assert_eq!(output[69], 0b00_01_10_11);
+
+            bulk_min_auto(&input, &other, &mut min_out);
+            assert_eq!(min_out[0], 114);
+            assert_eq!(min_out[69], 96);
+
+            unsafe {
+                let ptr = quat_vec_new();
+                let raw = [0u8, 1, 2, 3];
+                assert_eq!(quat_vec_push_bulk(ptr, raw.as_ptr(), raw.len()), 0);
+
+                assert_eq!(quat_vec_set(ptr, 2, 0), 0);
+                let mut val: u8 = 255;
+                assert_eq!(quat_vec_get(ptr, 2, &mut val as *mut u8), 0);
+                assert_eq!(val, 0);
+
+                let mut neg_buf = [0u8; 1];
+                let src_buf = [0b11_10_01_00u8; 1];
+                assert_eq!(quat_bulk_post_neg(src_buf.as_ptr(), neg_buf.as_mut_ptr(), 1), 0);
+                assert_eq!(neg_buf[0], 0b00_01_10_11);
+
+                quat_vec_free(ptr);
+            }
+        }
+
+        println!(
+            "\n[BENCHMARK] test_runtime_simd_dispatch_and_extended_ffi ({} iter): {:?}",
+            iterations,
+            start.elapsed()
+        );
     }
 
 }

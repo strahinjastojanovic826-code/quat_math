@@ -24,6 +24,13 @@ impl Quat {
 
     /// Creates a Quat without bounds checking (masks lower 2 bits).
     #[inline]
+    /// Creates a `Quat` without bounds checking (masks lower 2 bits).
+    ///
+    /// # Safety
+    ///
+    /// Although `val & 0b11` always produces a value in `0..=3`, callers must ensure
+    /// any higher-level packing or logical invariants expected by downstream consumers
+    /// of the resulting `Quat` are upheld.
     pub const unsafe fn new_unchecked(val: u8) -> Self {
         Self(val & 0b11)
     }

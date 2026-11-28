@@ -1,3 +1,11 @@
+//! Quaternary logic, Post algebra operators, fuzzy implications, and t-norms/s-norms.
+//!
+//! # Safety Invariants
+//!
+//! - Every `unsafe { Self::new_unchecked(val) }` call in this module only runs after clamping
+//!   or modularly reducing the computed integer into the valid `0..=3` quaternary domain
+//!   (such as modulo `4`, division by a divisor `>= 1` on bounded inputs, or clamping to `0..=3`)
+
 use crate::quat::Quat;
 use crate::packed::QuatWord;
 
@@ -166,4 +174,103 @@ impl QuatWord {
         }
         Self::from_raw(result)
     }
+
+    /// Parallel Post Inversion N(x) = 3 - x across all 4 packed quats in a single instruction.
+    #[inline]
+    pub const fn parallel_post_not(self) -> Self {
+        // Bitwise NOT inverts 00->11 (3), 01->10 (2), 10->01 (1), 11->00 (0)
+        Self::from_raw(!self.raw())
+    }
+    
+}
+
+/// Core trait defining a functionally complete Post Algebra of order 4.
+/// Any 4-valued logic function can be expressed using `{min, max, cycle}`
+/// or via literal operators `J_k(x)` combined with `min` and `max`.
+pub trait PostAlgebra: Copy + Eq {
+    /// Logical conjunction (meet / minimum).
+    fn meet(self, rhs: Self) -> Self;
+    /// Logical disjunction (join / maximum).
+    fn join(self, rhs: Self) -> Self;
+    /// Cyclic shift operator: C(x) = (x + 1) mod 4.
+    fn cyclic_next(self) -> Self;
+    /// Inverse cyclic shift: C^-1(x) = (x - 1) mod 4.
+    fn cyclic_prev(self) -> Self;
+    /// Diametrical / Post negation: N(x) = 3 - x.
+    fn post_not(self) -> Self;
+    /// Characteristic literal operator J_k(x): returns THREE if x == k, else ZERO.
+    fn characteristic(self, k: u8) -> Self;
+}
+
+impl PostAlgebra for Quat {
+    #[inline]
+    fn meet(self, rhs: Self) -> Self {
+        self.min(rhs)
+    }
+
+    #[inline]
+    fn join(self, rhs: Self) -> Self {
+        self.max(rhs)
+    }
+
+    #[inline]
+    fn cyclic_next(self) -> Self {
+        self.cycle()
+    }
+
+    #[inline]
+    fn cyclic_prev(self) -> Self {
+        // Safe: (val + 3) % 4 is guaranteed to be in 0..=3
+        unsafe { Quat::new_unchecked((self.value() + 3) % 4) }
+    }
+
+    #[inline]
+    fn post_not(self) -> Self {
+        self.post_neg()
+    }
+
+    #[inline]
+    fn characteristic(self, k: u8) -> Self {
+        self.literal(k)
+    }
+}
+
+/// Evaluates an arbitrary unary quaternary function `f: Q -> Q` using its
+/// Post Disjunctive Normal Form (PDNF):
+/// f(x) = max_{k in 0..=3} ( f(k) min J_k(x) )
+#[inline]
+pub fn eval_unary_pdnf(x: Quat, truth_table: [Quat; 4]) -> Quat {
+    let mut acc = Quat::ZERO;
+    let mut k = 0u8;
+    while k < 4 {
+        let term = truth_table[k as usize].meet(x.characteristic(k));
+        acc = acc.join(term);
+        k += 1;
+    }
+    acc
+}
+
+/// Evaluates an arbitrary binary quaternary function `f: Q x Q -> Q` using
+/// 2-variable Post Disjunctive Normal Form (PDNF):
+/// f(x, y) = max_{i, j in 0..=3} ( f(i, j) min J_i(x) min J_j(y) )
+#[inline]
+pub fn eval_binary_pdnf(x: Quat, y: Quat, truth_table: [[Quat; 4]; 4]) -> Quat {
+    // Direct lookup is O(1), while PDNF form guarantees algebraic completeness.
+    // Using characteristic selectors for algebraic synthesis:
+    let mut acc = Quat::ZERO;
+    let mut i = 0u8;
+    while i < 4 {
+        let ji = x.characteristic(i);
+        if ji == Quat::THREE {
+            let mut j = 0u8;
+            while j < 4 {
+                let jj = y.characteristic(j);
+                let term = truth_table[i as usize][j as usize].meet(ji).meet(jj);
+                acc = acc.join(term);
+                j += 1;
+            }
+        }
+        i += 1;
+    }
+    acc
 }

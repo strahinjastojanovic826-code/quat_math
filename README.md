@@ -18,27 +18,35 @@
 * **T-Norms & T-Conorms**: Comprehensive fuzzy logic operators such as Minimum, Product, and Łukasiewicz T-norms/S-norms.
 * **Modal Operators**: Built-in Necessity (Box) and Possibility (Diamond) operators for quaternary logic states.
 * **AVX2 Hardware Acceleration**: High-performance vectorized bulk operations utilizing x86_64 AVX2 CPU registers.
+* **Post Algebra & PDNF Synthesis**: Functional completeness operators (`join`, `meet`, `cyclic_next`, `cyclic_prev`, `post_not`, `characteristic`) and unary/binary Post Disjunctive Normal Form (`eval_unary_pdnf`, `eval_binary_pdnf`) evaluation.
+* **Zero-Copy Views & Slices**: Lightweight non-owning slice and view types (`QuatSlice`, `QuatView`, `QuatMutView`) for safe inspection and mutation over packed quaternary buffers without copying.
+* **Quaternary Matrices (`QuatMatrix`)**: Row-major 2D quaternary matrices supporting indexing, transposition (`transpose`), and Post Max-Min matrix multiplication (`matmul_post`).
+* **Runtime SIMD Dispatch**: Automatic runtime feature detection (`bulk_post_neg_auto`, `bulk_min_auto`) selecting AVX2 when available with a clean scalar fallback.
 
 ---
 
 ## Benchmark
 
-| Test Name | Iterations / Workload | Execution Time (ms) | Performance Category |
+| Test / Benchmark Suite | Workload | Total Time | Avg. per Iteration |
 | :--- | :--- | :--- | :--- |
-| `test_ffi_quat_vector_lifecycle` | 5,000 iterations | 2.578 ms[cite: 31] | FFI / Memory Management |
-| `test_ffi_quat_arithmetic` | 50,000 iterations | 2.998 ms[cite: 31] | FFI / C-Interoperability |
-| `test_quat_constants` | 100,000 iterations | 2.943 ms[cite: 31] | Core Constants |
-| `test_quat_creation_and_validation` | 50,000 iterations | 3.811 ms[cite: 31] | Validation & Safety |
-| `test_quat_vec_operations` | 10,000 iterations | 3.879 ms[cite: 31] | Dynamic Vectors |
-| `test_quat_modular_arithmetic` | 50,000 iterations | 5.597 ms[cite: 31] | Arithmetic Modulo 4 |
-| `test_quat_bitwise_logic` | 50,000 iterations | 5.796 ms[cite: 31] | Bitwise Operations |
-| `test_quat_vec_from_iterator` | 10,000 iterations | 6.392 ms[cite: 31] | Iterators & Collectors |
-| `test_quaternary_algebra` | 50,000 iterations | 6.881 ms[cite: 31] | Base Algebra (Min/Max/Cycle) |
-| `test_quat_word_packing` | 50,000 iterations | 7.522 ms[cite: 31] | 4-to-1 Word Packing |
-| `test_stress_quat_vec_large_scale` | 100 iterations (1k elements each) | 8.377 ms[cite: 31] | Stress Test (100k ops) |
-| `test_new_algebra_features` | 50,000 iterations | 11.712 ms[cite: 31] | Advanced Logic & T-Norms |
-| `test_simd_bulk_operations` | 50,000 iterations | 11.740 ms[cite: 31] | SIMD Vector Operations |
-| `test_inline_performance_benchmark` | 10,000 iterations (1,000 bytes array) | 47.317 ms[cite: 31] | Bulk AVX2 SIMD Stress |
+| `test_ffi_quat_vector_lifecycle` | 5,000 iter | 2.4246 ms | ~0.4849 µs |
+| `test_ffi_quat_arithmetic` | 50,000 iter | 2.8986 ms | ~0.0580 µs |
+| `test_quat_constants` | 100,000 iter | 2.8434 ms | ~0.0284 µs |
+| `test_quat_creation_and_validation` | 50,000 iter | 3.7681 ms | ~0.0754 µs |
+| `test_quat_vec_operations` | 10,000 iter | 3.4657 ms | ~0.3466 µs |
+| `test_quat_bitwise_logic` | 50,000 iter | 5.296 ms | ~0.1059 µs |
+| `test_quat_modular_arithmetic` | 50,000 iter | 5.5979 ms | ~0.1120 µs |
+| `test_quat_vec_from_iterator` | 10,000 iter | 7.7212 ms | ~0.7721 µs |
+| `test_quaternary_algebra` | 50,000 iter | 6.9862 ms | ~0.1397 µs |
+| `test_quat_word_packing` | 50,000 iter | 8.1716 ms | ~0.1634 µs |
+| `test_new_algebra_features` | 50,000 iter | 13.9333 ms | ~0.2787 µs |
+| `test_stress_quat_vec_large_scale` | 100 iter × 1k elems | 10.1528 ms | ~101.5280 µs |
+| `test_simd_bulk_operations` | 50,000 iter | 15.2718 ms | ~0.3054 µs |
+| `test_zero_copy_views_and_vector_ops` | 10,000 iter | 15.66 ms | ~1.5660 µs |
+| `test_runtime_simd_dispatch_and_extended_ffi` | 10,000 iter | 24.195 ms | ~2.4195 µs |
+| `test_inline_performance_benchmark` | 10,000 iter | 50.1465 ms | ~5.0147 µs |
+| `test_quat_matrix_operations` | 10,000 iter | 50.8546 ms | ~5.0855 µs |
+| `test_post_algebra_and_pdnf` | 50,000 iter | 60.9049 ms | ~1.2181 µs |
 
 ---
 
@@ -59,7 +67,7 @@ Add this to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-quat_math = "0.5.0"
+quat_math = "0.6.0"
 ```
 
 To build as a shared library for FFI consumers (C, C++, Python, etc.), configure the library type:
@@ -138,6 +146,104 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+### Post Algebra Completeness & PDNF Synthesis
+
+```rust
+use quat_math::algebra::{eval_binary_pdnf, eval_unary_pdnf, PostAlgebra};
+use quat_math::packed::QuatWord;
+use quat_math::quat::Quat;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let x = Quat::ONE;
+    let y = Quat::THREE;
+
+    // Functional completeness operators on Quat
+    let joined = x.join(y);
+    let met = x.meet(y);
+    let next_q = x.cyclic_next();
+    let prev_q = x.cyclic_prev();
+    let inv_q = x.post_not();
+    let lit = x.characteristic(1);
+
+    assert_eq!(joined, Quat::THREE);
+    assert_eq!(met, Quat::ONE);
+    assert_eq!(next_q, Quat::TWO);
+    assert_eq!(prev_q, Quat::ZERO);
+    assert_eq!(inv_q, Quat::TWO);
+    assert_eq!(lit, Quat::THREE);
+
+    // Evaluate arbitrary unary function via Post Disjunctive Normal Form (PDNF)
+    let unary_table = [Quat::TWO, Quat::ZERO, Quat::THREE, Quat::ONE];
+    assert_eq!(eval_unary_pdnf(Quat::TWO, unary_table), Quat::THREE);
+
+    // Evaluate arbitrary binary function via 2-variable PDNF
+    let binary_table = [
+        [Quat::ZERO, Quat::ONE, Quat::TWO, Quat::THREE],
+        [Quat::ONE, Quat::ONE, Quat::TWO, Quat::THREE],
+        [Quat::TWO, Quat::TWO, Quat::TWO, Quat::THREE],
+        [Quat::THREE, Quat::THREE, Quat::THREE, Quat::THREE],
+    ];
+    assert_eq!(eval_binary_pdnf(Quat::ONE, Quat::TWO, binary_table), Quat::TWO);
+
+    // Parallel Post negation across 4 packed quats in a QuatWord
+    let word = QuatWord::new(Quat::ZERO, Quat::ONE, Quat::TWO, Quat::THREE);
+    let neg_word = word.parallel_post_not();
+    assert_eq!(neg_word.get(0)?, Quat::THREE);
+
+    Ok(())
+}
+```
+
+### Zero-Copy Views & Quaternary Matrices
+
+```rust
+use quat_math::matrix::QuatMatrix;
+use quat_math::quat::Quat;
+use quat_math::simd::bulk_post_neg_auto;
+use quat_math::vector::{QuatMutView, QuatSlice, QuatView, QuatVec};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // 1. Vector with explicit quat count and zero-copy views
+    let mut vec = QuatVec::full(Quat::TWO, 5);
+    let slice: QuatSlice<'_> = vec.as_slice();
+    let view: QuatView<'_> = vec.as_view();
+    assert_eq!(slice.len(), 5);
+    assert_eq!(view.get(0)?, Quat::TWO);
+
+    {
+        let mut mut_view: QuatMutView<'_> = vec.as_mut_view();
+        mut_view.set(1, Quat::ZERO)?;
+    }
+    assert_eq!(vec.get(1)?, Quat::ZERO);
+
+    // 2. Runtime-dispatched bulk Post negation
+    let raw_in = vec![0b11_10_01_00u8; 8];
+    let mut raw_out = vec![0u8; 8];
+    bulk_post_neg_auto(&raw_in, &mut raw_out);
+    assert_eq!(raw_out[0], 0b00_01_10_11);
+
+    // 3. Matrix operations (transpose & Post Max-Min multiplication)
+    let mut a = QuatMatrix::zeros(2, 2);
+    a.set(0, 0, Quat::ONE)?;
+    a.set(0, 1, Quat::THREE)?;
+    a.set(1, 0, Quat::TWO)?;
+    a.set(1, 1, Quat::ONE)?;
+
+    let mut b = QuatMatrix::zeros(2, 2);
+    b.set(0, 0, Quat::TWO)?;
+    b.set(0, 1, Quat::ONE)?;
+    b.set(1, 0, Quat::THREE)?;
+    b.set(1, 1, Quat::TWO)?;
+
+    let c = a.matmul_post(&b)?;
+    let at = a.transpose();
+    assert_eq!(c.get(0, 1)?, Quat::TWO);
+    assert_eq!(at.get(1, 0)?, Quat::THREE);
+
+    Ok(())
+}
+```
+
 ### Advanced Algebra & SIMD Operations
 ```rust
 use quat_math::quat::Quat;
@@ -172,7 +278,7 @@ Here are code examples demonstrating how to import and use your compiled `quat_m
 
 ## 1. Python (Using `ctypes` and NumPy)
 
-Python can load the compiled shared library and map the zero-copy raw memory buffer directly into a NumPy array[cite: 7, 8], allowing high-speed vectorized operations.
+Python can load the compiled shared library and map the zero-copy raw memory buffer directly into a NumPy array, allowing high-speed vectorized operations.
 
 ```python
 import ctypes
@@ -184,33 +290,58 @@ lib = ctypes.CDLL("./libquat_math.so")
 # Define argument and return types for safety
 lib.quat_vec_new.restype = ctypes.c_void_p
 lib.quat_vec_free.argtypes = [ctypes.c_void_p]
+lib.quat_vec_len.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t)]
 lib.quat_vec_push_bulk.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ubyte), ctypes.c_size_t]
+lib.quat_vec_get.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.POINTER(ctypes.c_ubyte)]
+lib.quat_vec_set.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_ubyte]
 lib.quat_vec_get_data_buffer.argtypes = [
-    ctypes.c_void_p, 
-    ctypes.POINTER(ctypes.c_void_p), 
-    ctypes.POINTER(ctypes.c_size_t)
+    ctypes.c_void_p,
+    ctypes.POINTER(ctypes.c_void_p),
+    ctypes.POINTER(ctypes.c_size_t),
+]
+lib.quat_bulk_post_neg.argtypes = [
+    ctypes.POINTER(ctypes.c_ubyte),
+    ctypes.POINTER(ctypes.c_ubyte),
+    ctypes.c_size_t,
 ]
 
 # 1. Create a new QuatVec instance
 vec_ptr = lib.quat_vec_new()
 
-# 2. Push bulk data (quaternary values ranging from 0 to 3)[cite: 2]
+# 2. Push bulk data (quaternary values ranging from 0 to 3)
 data = (ctypes.c_ubyte * 4)(0, 1, 2, 3)
 lib.quat_vec_push_bulk(vec_ptr, data, 4)
 
-# 3. Access the raw 4-to-1 packed buffer via zero-copy[cite: 5, 7, 8]
+# 3. Read and update individual elements
+val = ctypes.c_ubyte()
+if lib.quat_vec_get(vec_ptr, 1, ctypes.byref(val)) == 0:
+    print("Quat at index 1:", val.value)
+
+lib.quat_vec_set(vec_ptr, 1, 3)
+if lib.quat_vec_get(vec_ptr, 1, ctypes.byref(val)) == 0:
+    print("Updated quat at index 1:", val.value)
+
+# 4. Access the raw 4-to-1 packed buffer via zero-copy
 buf_ptr = ctypes.c_void_p()
 buf_size = ctypes.c_size_t()
 lib.quat_vec_get_data_buffer(vec_ptr, ctypes.byref(buf_ptr), ctypes.byref(buf_size))
 
-# Map the pointer into a NumPy array without copying memory
 raw_array = np.frombuffer(
-    (ctypes.c_ubyte * buf_size.value).from_address(buf_ptr.value), 
-    dtype=np.uint8
+    (ctypes.c_ubyte * buf_size.value).from_address(buf_ptr.value),
+    dtype=np.uint8,
 )
 print("Packed raw buffer in Python (NumPy):", raw_array)
 
-# 4. Clean up allocated memory
+# 5. Bulk Post negation (3 - x) over packed bytes
+neg_out = (ctypes.c_ubyte * len(raw_array))()
+lib.quat_bulk_post_neg(
+    raw_array.ctypes.data_as(ctypes.POINTER(ctypes.c_ubyte)),
+    neg_out,
+    len(raw_array),
+)
+print("Bulk post-negated byte:", neg_out[0])
+
+# 6. Clean up allocated memory
 lib.quat_vec_free(vec_ptr)
 ```
 
@@ -223,14 +354,19 @@ Using the library natively in C or C++ by linking against the shared library and
 ```c
 #include <stdio.h>
 #include <stdint.h>
+#include <stddef.h>
 
 // Forward declarations of FFI functions
 void* quat_vec_new(void);
 void quat_vec_free(void* ptr);
+int quat_vec_len(const void* ptr, size_t* out_len);
 int quat_vec_push_bulk(void* ptr, const uint8_t* data, size_t len);
+int quat_vec_get(const void* ptr, size_t index, unsigned char* out_val);
+int quat_vec_set(void* ptr, size_t index, unsigned char val);
 int quat_vec_get_data_buffer(const void* ptr, const uint8_t** out_data, size_t* out_size);
+int quat_bulk_post_neg(const unsigned char* input_ptr, unsigned char* output_ptr, size_t byte_len);
 
-int main() {
+int main(void) {
     // 1. Initialize vector
     void* vec = quat_vec_new();
     if (!vec) {
@@ -242,17 +378,30 @@ int main() {
     uint8_t values[4] = {0, 1, 2, 3};
     quat_vec_push_bulk(vec, values, 4);
 
-    // 3. Get zero-copy buffer pointer[cite: 7, 8]
+    // 3. Read and modify elements
+    unsigned char qval = 0;
+    if (quat_vec_get(vec, 2, &qval) == 0) {
+        printf("Quat[2] = %u\n", (unsigned)qval);
+    }
+    quat_vec_set(vec, 2, 0);
+    if (quat_vec_get(vec, 2, &qval) == 0) {
+        printf("Updated Quat[2] = %u\n", (unsigned)qval);
+    }
+
+    // 4. Get zero-copy buffer pointer and run bulk Post negation
     const uint8_t* buffer = NULL;
     size_t size = 0;
-    if (quat_vec_get_data_buffer(vec, &buffer, &size) == 0) {
+    if (quat_vec_get_data_buffer(vec, &buffer, &size) == 0 && size > 0) {
         printf("Packed buffer size in bytes: %zu\n", size);
-        if (size > 0) {
-            printf("First packed byte: 0x%02X\n", buffer[0]);
+        printf("First packed byte: 0x%02X\n", buffer[0]);
+
+        unsigned char neg_out = 0;
+        if (quat_bulk_post_neg(buffer, &neg_out, 1) == 0) {
+            printf("Post-negated first byte: 0x%02X\n", (unsigned)neg_out);
         }
     }
 
-    // 4. Free memory
+    // 5. Free memory
     quat_vec_free(vec);
     return 0;
 }
@@ -279,7 +428,22 @@ class Program
     public static extern void quat_vec_free(IntPtr ptr);
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int quat_vec_push_bulk(IntPtr ptr, byte[] data, IntPtr len);
+    public static extern int quat_vec_len(IntPtr ptr, out UIntPtr outLen);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int quat_vec_push_bulk(IntPtr ptr, byte[] data, UIntPtr len);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int quat_vec_get(IntPtr ptr, UIntPtr index, out byte outVal);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int quat_vec_set(IntPtr ptr, UIntPtr index, byte val);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int quat_vec_get_data_buffer(IntPtr ptr, out IntPtr outData, out UIntPtr outSize);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int quat_bulk_post_neg(byte[] inputPtr, [Out] byte[] outputPtr, UIntPtr byteLen);
 
     static void Main()
     {
@@ -289,11 +453,24 @@ class Program
         {
             // 2. Push data array
             byte[] values = new byte[] { 0, 1, 2, 3 };
-            quat_vec_push_bulk(vecPtr, values, (IntPtr)values.Length);
-            
-            Console.WriteLine("Successfully populated QuatVec via C# P/Invoke.");
+            quat_vec_push_bulk(vecPtr, values, (UIntPtr)values.Length);
 
-            // 3. Free resources
+            // 3. Get and set individual elements
+            byte qval;
+            if (quat_vec_get(vecPtr, (UIntPtr)1, out qval) == 0)
+            {
+                Console.WriteLine($"Quat[1] = {qval}");
+            }
+            quat_vec_set(vecPtr, (UIntPtr)1, 3);
+
+            // 4. Bulk Post negation over packed bytes
+            byte[] negOut = new byte[1];
+            quat_bulk_post_neg(new byte[] { 0b11_10_01_00 }, negOut, (UIntPtr)1);
+            Console.WriteLine($"Bulk post-negated byte: {negOut[0]}");
+
+            Console.WriteLine("Successfully ran QuatVec operations via C# P/Invoke.");
+
+            // 5. Free resources
             quat_vec_free(vecPtr);
         }
     }
